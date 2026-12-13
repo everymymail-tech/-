@@ -1,0 +1,56 @@
+name: 프로본부 모닝 브리프
+
+on:
+  schedule:
+    - cron: "30 21 * * *"   # 매일 06:30 KST (UTC 21:30), 365일
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "기준일 YYYY-MM-DD (비우면 실행 시각 직전 24시간)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  brief:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 수집 및 발송
+        working-directory: pro-morning-brief
+        env:
+          ECOS_API_KEY: ${{ secrets.ECOS_API_KEY }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
+        run: python brief.py ${{ github.event.inputs.date && format('--date {0}', github.event.inputs.date) || '' }}
+
+      - name: 발송본 보관
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: brief-${{ github.run_id }}
+          path: pro-morning-brief/out/brief.html
+          retention-days: 14
+
+      # GitHub은 60일 무활동 저장소의 예약 실행을 중지하므로 50일마다 빈 커밋
+      - name: Keepalive
+        if: github.event_name == 'schedule'
+        run: |
+          last=$(git log -1 --format=%ct)
+          if [ $(( $(date +%s) - last )) -gt $(( 50*24*3600 )) ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit --allow-empty -m "keepalive"
+            git push
+          fi
